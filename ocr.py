@@ -95,6 +95,75 @@ def _score(detected: str, confidence: float, language: str) -> float:
     return confidence * (0.55 + 0.45 * _script_ratio(detected, language))
 
 
+_SCRIPT_FAMILIES = {
+    "eng": "latin",
+    "hin": "devanagari",
+    "mar": "devanagari",
+    "ben": "bengali",
+    "asm": "bengali",
+    "guj": "gujarati",
+    "pan": "gurmukhi",
+    "ori": "oriya",
+    "tam": "tamil",
+    "tel": "telugu",
+    "kan": "kannada",
+    "mal": "malayalam",
+    "ara": "arabic",
+}
+
+_FAMILY_LANGUAGES = {}
+for _language, _family in _SCRIPT_FAMILIES.items():
+    _FAMILY_LANGUAGES.setdefault(_family, []).append(_language)
+del _language, _family
+
+
+_COMMON_ENGLISH_WORDS = {
+    "station", "bus", "car", "auto", "taxi", "hotel", "restaurant", "cafe",
+    "bar", "main", "road", "street", "park", "market", "bank", "hospital",
+    "police", "fire", "open", "closed", "enter", "exit", "parking", "delivery",
+    "door", "welcome", "hello", "name", "phone", "water", "tea", "food",
+    "menu", "ticket", "passport", "airport", "train", "metro", "information",
+    "entrance", "lift", "stairs", "toilet", "wash", "room", "rent",
+    "apartment", "office", "school", "college", "university", "clinic",
+    "dentist", "pharmacy", "atm", "store", "shop", "gift", "tour", "map",
+    "direction", "left", "right", "straight", "near", "far", "stop", "no",
+    "yes", "man", "woman", "children", "sold", "for", "lease", "service",
+    "emergency", "ambulance", "fuel", "petrol", "diesel", "toll", "bridge",
+    "tunnel", "junction", "roundabout", "speed", "limit", "danger", "caution",
+    "roadwork", "walking", "bicycle", "entry", "guest", "resident", "visiting",
+    "payment", "cash", "card", "receipt", "staff", "management",
+}
+
+
+def _eng_text_plausible(text: str) -> bool:
+    words = {
+        word.strip(".,:;!?()[]\"'").lower()
+        for word in text.split()
+        if len(word.strip(".,:;!?()[]\"'")) >= 3
+    }
+    return bool(words & _COMMON_ENGLISH_WORDS)
+
+
+def _script_family(language: str) -> str:
+    return _SCRIPT_FAMILIES.get(language, "other")
+
+
+def _family_ratio(text: str, family: str) -> float:
+    """Share of letters in `text` belonging to any language in `family`."""
+    ranges = []
+    for lang in _FAMILY_LANGUAGES.get(family, []):
+        ranges.extend(_SCRIPT_RANGES.get(lang, []))
+    if not ranges:
+        return 1.0
+    letters = [ch for ch in text if ch.isalpha()]
+    if not letters:
+        return 0.0
+    matched = sum(
+        1 for ch in letters if any(low <= ord(ch) <= high for low, high in ranges)
+    )
+    return matched / len(letters)
+
+
 def extract_text_and_confidence(
     thresh, language: str = "eng"
 ) -> tuple[str, float]:
@@ -149,5 +218,54 @@ def extract_text_with_source(
         results,
         key=lambda lang: _score(results[lang][0], results[lang][1], lang),
     )
-    text, confidence = results[best_language]
-    return text, confidence, best_language
+    best_text, best_confidence = results[best_language]
+
+    # Bilingual signs: when a different script is also clearly present, OCR the
+    # two languages together so both parts of the sign are returned.
+    best_family = _script_family(best_language)
+    non_latin = None
+    if best_language == "eng":
+        other_language = None
+        for language, (text, confidence) in results.items():
+            if _script_family(language) == "latin":
+                continue
+            if confidence >= 50 and _script_ratio(text, language) >= 0.8:
+                if other_language is None or _score(
+                    text, confidence, language
+                ) > _score(
+                    results[other_language][0],
+                    results[other_language][1],
+                    other_language,
+                ):
+                    other_language = language
+        non_latin = other_language
+    else:
+        eng_text, eng_confidence = results.get("eng", ("", 0.0))
+        if (
+            eng_confidence >= 40
+            and _script_ratio(eng_text, "eng") >= 0.8
+            and _eng_text_plausible(eng_text)
+        ):
+            non_latin = best_language
+
+    if non_latin:
+        combined = f"eng+{non_latin}"
+        try:
+            combined_text, combined_confidence = _run_ocr(thresh, combined)
+        except Exception:
+            combined_text, combined_confidence = "", 0.0
+        other_family = (
+            "latin" if non_latin == best_language else _script_family(non_latin)
+        )
+        eng_confidence = results.get("eng", ("", 0.0))[1]
+        if (
+            combined_text
+            and combined_text != "No text detected."
+            and _family_ratio(combined_text, best_family) >= 0.15
+            and _family_ratio(combined_text, other_family) >= 0.15
+            and combined_confidence
+            >= max(35.0, min(best_confidence, eng_confidence) - 25.0)
+        ):
+            return combined_text, combined_confidence, combined
+
+    return best_text, best_confidence, best_language
