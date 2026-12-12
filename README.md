@@ -41,6 +41,10 @@ Kannada · Telugu · Tamil · Marathi · Malayalam · Hindi · English · French
 
 The app is installable from the browser. Serve it over HTTPS (the included Docker image works on most hosts, or use a tunnel for a local server), then in iPhone Safari open the URL, choose Share, and select Add to Home Screen. Set `ACCESS_TOKEN` on the server before launching if the app is not on a trusted network. The installed shell works offline, but OCR and translation need the server running.
 
+## OCR languages
+
+The app auto-detects the source script when you upload a sign. It tries English, Hindi, Marathi, Bengali, Gujarati, Punjabi, Oriya, Tamil, Telugu, Kannada, Malayalam, Assamese, and Arabic in parallel, then keeps the result whose script and confidence best fit the language. The Docker image includes all of those Tesseract language packs; for a local Windows install, add the same packs in the Tesseract installer (or copy the `.traineddata` files into `C:\Program Files\Tesseract-OCR\tessdata`) — English is required. The API also accepts `source_language` (default `auto`) to force a language, and returns `source_language` in the response. Closely related languages share a script (Hindi and Marathi are both Devanagari), so the detector may report either for the same text.
+
 ## Tests and CI
 
 ```bash

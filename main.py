@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from ocr import extract_text_and_confidence
+from ocr import CANDIDATE_LANGUAGES, extract_text_with_source
 from translator import TranslationError, TranslationTimeoutError, translate_text
 from vision import encode_png_base64, load_image, preprocess_for_ocr
 
@@ -148,7 +148,8 @@ def health_check(
 
 @app.post("/api/upload-image", dependencies=[Depends(require_token)])
 async def process_image(request: Request, file: UploadFile = File(...),
-                        language: str = Form("en")):
+                        language: str = Form("en"),
+                        source_language: str = Form("auto")):
     """Handle image upload, preprocessing, OCR, and translation."""
     target = language.strip().lower()
     if target not in SUPPORTED_LANGUAGES:
@@ -158,6 +159,15 @@ async def process_image(request: Request, file: UploadFile = File(...),
             "Unsupported target language.",
             field_errors=[{"field": "language", "message": "Choose a supported language code."}],
             extra={"supported_languages": sorted(SUPPORTED_LANGUAGES)},
+        )
+    source = source_language.strip().lower()
+    if source != "auto" and source not in CANDIDATE_LANGUAGES:
+        raise ApiError(
+            422,
+            "unsupported_source_language",
+            "Unsupported source language.",
+            field_errors=[{"field": "source_language", "message": "Choose a supported source language code."}],
+            extra={"supported_source_languages": sorted(CANDIDATE_LANGUAGES)},
         )
 
     contents = await file.read(MAX_UPLOAD_BYTES + 1)
@@ -190,7 +200,9 @@ async def process_image(request: Request, file: UploadFile = File(...),
     thresh = preprocess_for_ocr(img)
 
     try:
-        detected_text, avg_confidence = extract_text_and_confidence(thresh)
+        detected_text, avg_confidence, used_source = extract_text_with_source(
+            thresh, source
+        )
     except Exception:
         raise ApiError(
             503,
@@ -201,7 +213,7 @@ async def process_image(request: Request, file: UploadFile = File(...),
         )
 
     no_text = detected_text == "No text detected."
-    if target == "en" or no_text:
+    if no_text:
         translated_text = detected_text
     else:
         try:
@@ -226,6 +238,7 @@ async def process_image(request: Request, file: UploadFile = File(...),
     return _success({
         "confidence": round(avg_confidence, 1),
         "detected_text": detected_text,
+        "source_language": used_source,
         "translated_text": translated_text,
         "preprocessed_image": encode_png_base64(thresh),
         "status": "no_text" if no_text else "ok",

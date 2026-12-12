@@ -1539,6 +1539,22 @@ const LANGUAGE_NAMES = {
   ar: "Arabic"
 };
 
+const SOURCE_LANGUAGE_NAMES = {
+  eng: "English",
+  hin: "Hindi",
+  mar: "Marathi",
+  ben: "Bengali",
+  guj: "Gujarati",
+  pan: "Punjabi",
+  ori: "Oriya",
+  tam: "Tamil",
+  tel: "Telugu",
+  kan: "Kannada",
+  mal: "Malayalam",
+  asm: "Assamese",
+  ara: "Arabic"
+};
+
 let selectedLanguage = "en";
 let currentBlob = null;
 let mediaStream = null;
@@ -1844,6 +1860,7 @@ function processImage() {
   const formData = new FormData();
   formData.append("file", currentBlob, "sign.jpg");
   formData.append("language", selectedLanguage);
+  formData.append("source_language", "auto");
 
   apiFetch("/api/upload-image", {
     method: "POST",
@@ -1873,7 +1890,7 @@ function processImage() {
         confidenceFill.style.width = confidence + "%";
         detectedText.textContent = data.detected_text || "";
         translatedText.textContent = data.translated_text || "";
-        languageUsed.textContent = LANGUAGE_NAMES[selectedLanguage] || selectedLanguage;
+        languageUsed.textContent = `${(SOURCE_LANGUAGE_NAMES[data.source_language] || data.source_language || "Auto")} → ${LANGUAGE_NAMES[selectedLanguage] || selectedLanguage}`;
 
         if (data.preprocessed_image) {
           preprocessedImage.src = "data:image/png;base64," + data.preprocessed_image;

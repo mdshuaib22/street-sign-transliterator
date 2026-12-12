@@ -2,6 +2,19 @@ FROM python:3.11-slim
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     tesseract-ocr \
+    tesseract-ocr-eng \
+    tesseract-ocr-hin \
+    tesseract-ocr-mar \
+    tesseract-ocr-ben \
+    tesseract-ocr-guj \
+    tesseract-ocr-pan \
+    tesseract-ocr-ori \
+    tesseract-ocr-tam \
+    tesseract-ocr-tel \
+    tesseract-ocr-kan \
+    tesseract-ocr-mal \
+    tesseract-ocr-asm \
+    tesseract-ocr-ara \
     libgl1 \
     libglib2.0-0t64 \
     && rm -rf /var/lib/apt/lists/*

@@ -15,11 +15,11 @@ def png_bytes():
     return buffer.getvalue()
 
 
-def upload(language="en", content=None):
+def upload(language="en", content=None, source_language="auto"):
     return client.post(
         "/api/upload-image",
         files={"file": ("sign.png", png_bytes() if content is None else content, "image/png")},
-        data={"language": language},
+        data={"language": language, "source_language": source_language},
     )
 
 
@@ -46,13 +46,17 @@ def test_root_serves_frontend():
 
 
 def test_upload_success(monkeypatch):
-    monkeypatch.setattr(main, "extract_text_and_confidence", lambda img: ("STOP", 92.5))
+    monkeypatch.setattr(
+        main, "extract_text_with_source",
+        lambda img, source="auto": ("STOP", 92.5, "eng"),
+    )
     monkeypatch.setattr(main, "translate_text", lambda text, lang, timeout=None: "STOP")
     response = upload("en")
     assert response.status_code == 200
     body = response.json()
     assert body["confidence"] == 92.5
     assert body["detected_text"] == "STOP"
+    assert body["source_language"] == "eng"
     assert body["translated_text"] == "STOP"
     assert body["status"] == "ok"
     assert body["preprocessed_image"]
@@ -65,16 +69,41 @@ def test_translation_receives_bounded_timeout(monkeypatch):
         seen["timeout"] = timeout
         return "RARR"
 
-    monkeypatch.setattr(main, "extract_text_and_confidence", lambda img: ("STOP", 80.0))
+    monkeypatch.setattr(
+        main, "extract_text_with_source",
+        lambda img, source="auto": ("STOP", 80.0, "eng"),
+    )
     monkeypatch.setattr(main, "translate_text", fake)
     response = upload("fr")
     assert response.status_code == 200
     assert seen["timeout"] == main.TRANSLATION_TIMEOUT
 
 
+def test_translation_to_english_is_not_skipped(monkeypatch):
+    seen = []
+
+    def fake(text, lang, timeout=None):
+        seen.append(lang)
+        return "HELLO"
+
+    monkeypatch.setattr(
+        main, "extract_text_with_source",
+        lambda img, source="auto": ("नमस्ते", 80.0, "hin"),
+    )
+    monkeypatch.setattr(main, "translate_text", fake)
+    response = upload("en")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["translated_text"] == "HELLO"
+    assert body["source_language"] == "hin"
+    assert seen == ["en"]
+
+
 def test_no_text_is_explicit_status(monkeypatch):
-    monkeypatch.setattr(main, "extract_text_and_confidence",
-                        lambda img: ("No text detected.", 0.0))
+    monkeypatch.setattr(
+        main, "extract_text_with_source",
+        lambda img, source="auto": ("No text detected.", 0.0, "eng"),
+    )
     monkeypatch.setattr(main, "translate_text",
                         raising(AssertionError("should not call translation")))
     response = upload("fr")
@@ -106,6 +135,14 @@ def test_unsupported_language():
     assert "fr" in body["supported_languages"]
 
 
+def test_unsupported_source_language():
+    response = upload("en", source_language="xx")
+    assert response.status_code == 422
+    body = response.json()
+    assert body["error"]["code"] == "unsupported_source_language"
+    assert "hin" in body["supported_source_languages"]
+
+
 def test_missing_file_validation_error():
     response = client.post("/api/upload-image", data={"language": "en"})
     assert response.status_code == 422
@@ -115,7 +152,10 @@ def test_missing_file_validation_error():
 
 
 def test_translation_upstream_failure_is_503(monkeypatch):
-    monkeypatch.setattr(main, "extract_text_and_confidence", lambda img: ("STOP", 80.0))
+    monkeypatch.setattr(
+        main, "extract_text_with_source",
+        lambda img, source="auto": ("STOP", 80.0, "eng"),
+    )
     monkeypatch.setattr(main, "translate_text", raising(main.TranslationError()))
     response = upload("fr")
     assert response.status_code == 503
@@ -126,7 +166,10 @@ def test_translation_upstream_failure_is_503(monkeypatch):
 
 
 def test_translation_timeout_is_504(monkeypatch):
-    monkeypatch.setattr(main, "extract_text_and_confidence", lambda img: ("STOP", 80.0))
+    monkeypatch.setattr(
+        main, "extract_text_with_source",
+        lambda img, source="auto": ("STOP", 80.0, "eng"),
+    )
     monkeypatch.setattr(main, "translate_text", raising(main.TranslationTimeoutError()))
     response = upload("fr")
     assert response.status_code == 504
@@ -135,8 +178,10 @@ def test_translation_timeout_is_504(monkeypatch):
 
 
 def test_ocr_failure_is_503(monkeypatch):
-    monkeypatch.setattr(main, "extract_text_and_confidence",
-                        raising(RuntimeError("tesseract exploded")))
+    monkeypatch.setattr(
+        main, "extract_text_with_source",
+        raising(RuntimeError("tesseract exploded")),
+    )
     response = upload("en")
     assert response.status_code == 503
     body = response.json()
