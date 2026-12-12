@@ -1847,7 +1847,10 @@ function copyResult(button) {
 function sourceLabel(code) {
   return String(code || "")
     .split("+")
-    .map((part) => SOURCE_LANGUAGE_NAMES[part] || part)
+    .map((part) => {
+      if (part === "hin" || part === "mar") return "Devanagari";
+      return SOURCE_LANGUAGE_NAMES[part] || part;
+    })
     .join(" + ");
 }
 
