@@ -35,6 +35,11 @@ Kannada · Telugu · Tamil · Marathi · Malayalam · Hindi · English · French
 - `MAX_UPLOAD_BYTES` — upload limit in bytes (default 10485760). Over-limit requests get 413.
 - `TRANSLATION_TIMEOUT` — seconds allowed for the translation upstream (default 15). Timeouts return 504, failures 503.
 - `ALLOWED_ORIGINS` — comma-separated list of origins allowed to call the API from a browser. Empty by default: the app is same-origin, and no wildcard-with-credentials CORS is opened.
+- `ACCESS_TOKEN` — when set, uploads require this passcode. The web app prompts for it and sends it as an `X-Auth-Token` header. Leave it unset only for trusted local use.
+
+## Run on iPhone (PWA)
+
+The app is installable from the browser. Serve it over HTTPS (the included Docker image works on most hosts, or use a tunnel for a local server), then in iPhone Safari open the URL, choose Share, and select Add to Home Screen. Set `ACCESS_TOKEN` on the server before launching if the app is not on a trusted network. The installed shell works offline, but OCR and translation need the server running.
 
 ## Tests and CI
 
@@ -47,4 +52,4 @@ GitHub Actions runs a syntax check and the test suite on every push and pull req
 
 ## Access control
 
-There is no login screen and no authentication: anyone who can reach the server can use the OCR and translation endpoints, which spend upstream translation calls. Run it on localhost, or put it behind a VPN or an authenticating reverse proxy before exposing it publicly.
+There is no login screen and no authentication by default: anyone who can reach the server can use the OCR and translation endpoints, which spend upstream translation calls. Run it on localhost, set `ACCESS_TOKEN` to require a passcode, or put it behind a VPN or an authenticating reverse proxy before exposing it publicly. The passcode is a shared secret, not per-user authentication.

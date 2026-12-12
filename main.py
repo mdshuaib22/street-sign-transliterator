@@ -1,10 +1,12 @@
 import os
+import secrets
 import uuid
 
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from ocr import extract_text_and_confidence
 from translator import TranslationError, TranslationTimeoutError, translate_text
@@ -18,6 +20,7 @@ MAX_UPLOAD_BYTES = int(os.getenv("MAX_UPLOAD_BYTES", str(10 * 1024 * 1024)))
 TRANSLATION_TIMEOUT = float(os.getenv("TRANSLATION_TIMEOUT", "15"))
 ALLOWED_ORIGINS = [o.strip() for o in os.getenv("ALLOWED_ORIGINS", "").split(",") if o.strip()]
 SUPPORTED_LANGUAGES = {"en", "kn", "te", "ta", "mr", "ml", "hi", "fr", "es", "ar"}
+ACCESS_TOKEN = os.getenv("ACCESS_TOKEN", "").strip()
 
 app = FastAPI(title="SignLens Translation API")
 
@@ -46,6 +49,14 @@ class ApiError(Exception):
         self.retry_after = retry_after
         self.extra = extra or {}
         super().__init__(message)
+
+
+def require_token(x_auth_token: str | None = Header(default=None, alias="X-Auth-Token")) -> None:
+    """Reject uploads when ACCESS_TOKEN is configured and the token is missing/wrong."""
+    if not ACCESS_TOKEN:
+        return
+    if x_auth_token is None or not secrets.compare_digest(x_auth_token, ACCESS_TOKEN):
+        raise ApiError(401, "unauthorized", "Invalid or missing passcode.")
 
 
 def _request_id(request):
@@ -118,12 +129,24 @@ async def http_error_handler(request: Request, exc: HTTPException):
 
 
 @app.get("/api/health")
-def health_check(request: Request):
-    """Endpoint the frontend polls to confirm the backend is online."""
-    return _success({"status": "ok"}, request)
+def health_check(
+    request: Request,
+    x_auth_token: str | None = Header(default=None, alias="X-Auth-Token"),
+):
+    """Endpoint the frontend polls to confirm the backend is online.
+
+    When a passcode is configured, a supplied token is validated here so the
+    client can unlock without triggering an OCR job. With no token the response
+    only reports that a passcode is required.
+    """
+    if ACCESS_TOKEN and x_auth_token is not None and not secrets.compare_digest(
+        x_auth_token, ACCESS_TOKEN
+    ):
+        raise ApiError(401, "unauthorized", "Invalid or missing passcode.")
+    return _success({"status": "ok", "auth_required": bool(ACCESS_TOKEN)}, request)
 
 
-@app.post("/api/upload-image")
+@app.post("/api/upload-image", dependencies=[Depends(require_token)])
 async def process_image(request: Request, file: UploadFile = File(...),
                         language: str = Form("en")):
     """Handle image upload, preprocessing, OCR, and translation."""
@@ -214,3 +237,24 @@ def serve_frontend():
     """Serve the self-contained frontend at / so http://localhost:8000 opens
     the app and /api/* calls share the same origin (no file:// or CORS issues)."""
     return FileResponse(str(os.path.join(BASE_DIR, "index.html")))
+
+
+@app.get("/sw.js")
+def service_worker():
+    """Service worker must be served from the app root with a JS MIME type."""
+    return FileResponse(
+        os.path.join(BASE_DIR, "sw.js"),
+        media_type="text/javascript",
+        headers={"Cache-Control": "no-cache"},
+    )
+
+
+@app.get("/manifest.webmanifest")
+def web_manifest():
+    return FileResponse(
+        os.path.join(BASE_DIR, "manifest.webmanifest"),
+        media_type="application/manifest+json",
+    )
+
+
+app.mount("/icons", StaticFiles(directory=os.path.join(BASE_DIR, "icons")), name="icons")

@@ -7,6 +7,15 @@
 <link rel="preconnect" href="https://fonts.googleapis.com"/>
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
 <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@300;400;600&family=Montserrat:wght@300;400;500;600;700&family=Playfair+Display:wght@400;700&display=swap" rel="stylesheet"/>
+<link rel="manifest" href="/manifest.webmanifest"/>
+<link rel="icon" href="/icons/icon-192.png" type="image/png"/>
+<link rel="apple-touch-icon" href="/icons/icon-180.png"/>
+<meta name="mobile-web-app-capable" content="yes"/>
+<meta name="apple-mobile-web-app-capable" content="yes"/>
+<meta name="apple-mobile-web-app-title" content="SignLens"/>
+<meta name="apple-mobile-web-app-status-bar-style" content="black"/>
+<meta name="theme-color" content="#0a1628"/>
+<meta name="description" content="Capture or upload a street sign, read it with OCR, and translate it into ten languages."/>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 :root{
@@ -361,10 +370,17 @@ button{border:none;background:none}
   position:relative;
   z-index:2;
   min-height:100vh;
-  display:flex;
-  flex-direction:column;
+  display:grid;
+  grid-template-columns:288px minmax(0,1fr);
+  grid-template-areas:
+    "status status"
+    "header header"
+    "hero hero"
+    "sidebar main"
+    "footer footer";
 }
 .status-bar{
+  grid-area:status;
   display:flex;
   align-items:center;
   justify-content:center;
@@ -388,6 +404,7 @@ button{border:none;background:none}
 .status-text.on{color:#166534}
 
 header{
+  grid-area:header;
   display:flex;
   align-items:center;
   justify-content:space-between;
@@ -432,6 +449,7 @@ header{
 }
 
 .hero{
+  grid-area:hero;
   text-align:center;
   padding:52px 40px 34px;
 }
@@ -453,10 +471,11 @@ header{
 }
 
 main{
-  flex:1;
+  grid-area:main;
   display:grid;
   grid-template-columns:1fr 1fr;
-  margin:0 48px 48px;
+  min-width:0;
+  margin:0 48px 48px 16px;
   border:1px solid var(--border);
   background:rgba(255,255,255,.9);
   box-shadow:var(--shadow);
@@ -468,6 +487,64 @@ main{
   gap:22px;
 }
 .panel:first-child{border-right:1px solid var(--border-2)}
+
+.sidebar{
+  grid-area:sidebar;
+  margin:0 0 48px 48px;
+  padding:16px 12px;
+  display:flex;
+  flex-direction:column;
+  gap:16px;
+  border:1px solid var(--border);
+  background:linear-gradient(180deg,rgba(255,255,255,.92),rgba(243,247,255,.92));
+}
+.sidebar-search{width:100%;justify-content:space-between}
+.sidebar-label{
+  padding:0 10px 4px;
+  font-size:.5rem;
+  font-weight:700;
+  letter-spacing:.2em;
+  text-transform:uppercase;
+  color:var(--text-3);
+}
+.sidebar-nav{display:grid;gap:2px}
+.sidebar-item{
+  display:flex;
+  align-items:center;
+  gap:10px;
+  width:100%;
+  height:32px;
+  padding:0 10px;
+  border:1px solid transparent;
+  border-radius:6px;
+  background:transparent;
+  color:var(--text-2);
+  font-size:.875rem;
+  font-weight:500;
+  text-align:left;
+  cursor:pointer;
+  transition:background .12s ease,color .12s ease,border-color .12s ease;
+}
+.sidebar-item svg{width:16px;height:16px;flex-shrink:0;stroke:var(--blue-2);opacity:.55}
+.sidebar-item:hover{background:var(--white-3);color:var(--navy)}
+.sidebar-item.active{background:var(--sky);border-color:var(--border);color:var(--navy)}
+.sidebar-item.active svg{opacity:1}
+.sidebar-foot{
+  margin-top:auto;
+  display:grid;
+  gap:6px;
+  padding:12px 10px 2px;
+  border-top:1px solid var(--border-2);
+}
+.sidebar-meta{
+  font-size:.48rem;
+  font-weight:700;
+  letter-spacing:.16em;
+  text-transform:uppercase;
+  color:var(--text-3);
+}
+.sidebar-meta.accent{color:var(--blue-2)}
+
 .panel-head{
   display:flex;
   align-items:center;
@@ -670,6 +747,27 @@ main{
 .btn-primary:hover{background:linear-gradient(135deg,#215ac6,#14396c);color:var(--white)}
 .btn-primary.loading .label{opacity:0}
 .btn-primary.loading .spinner{display:block}
+
+/* Button variants */
+.btn-ghost{
+  border-color:transparent;
+  background:transparent;
+  color:var(--text-2);
+}
+.btn-ghost:hover{background:var(--sky);border-color:transparent;color:var(--blue-2)}
+.btn-link{
+  padding:10px 2px;
+  border-color:transparent;
+  background:transparent;
+  color:var(--blue-2);
+  text-decoration:underline;
+  text-underline-offset:3px;
+}
+.btn-link:hover{background:transparent;color:var(--navy)}
+.btn-sm{padding:7px 12px;font-size:.58rem}
+.btn-lg{padding:14px 22px;font-size:.72rem}
+.btn-icon{width:38px;height:38px;padding:0}
+
 .spinner{
   display:none;
   position:absolute;
@@ -923,6 +1021,25 @@ footer{
 @media (max-width:920px){
   header,footer{padding:18px 20px}
   .hero{padding:34px 20px 24px}
+  .app-shell{
+    grid-template-columns:1fr;
+    grid-template-areas:"status" "header" "hero" "sidebar" "main" "footer";
+  }
+  .sidebar{
+    flex-direction:row;
+    align-items:center;
+    gap:12px;
+    margin:0 16px 16px;
+    padding:10px 12px;
+  }
+  .sidebar-head,.sidebar-label,.sidebar-foot{display:none}
+  .sidebar-nav{
+    flex:1;
+    flex-direction:row;
+    gap:4px;
+    overflow-x:auto;
+  }
+  .sidebar-item{white-space:nowrap}
   main{
     grid-template-columns:1fr;
     margin:0 16px 28px;
@@ -944,6 +1061,221 @@ footer{
   .language-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
   .hero h1{font-size:2.1rem}
 }
+
+/* Passcode gate */
+.lock-screen{
+  position:fixed;
+  inset:0;
+  z-index:300;
+  display:grid;
+  place-items:center;
+  padding:20px;
+  background:rgba(10,22,40,.72);
+  backdrop-filter:blur(8px);
+}
+.lock-card{
+  width:min(380px,100%);
+  padding:28px;
+  border:1px solid var(--border);
+  background:var(--white);
+  box-shadow:var(--shadow);
+  text-align:center;
+}
+.lock-mark{
+  width:52px;
+  height:52px;
+  margin:0 auto 14px;
+  border-radius:50%;
+  display:grid;
+  place-items:center;
+  background:var(--navy);
+  color:var(--white);
+  font-family:var(--font-heading);
+  font-size:1.05rem;
+}
+.lock-kicker{
+  font-size:.54rem;
+  font-weight:700;
+  letter-spacing:.22em;
+  text-transform:uppercase;
+  color:var(--text-3);
+}
+.lock-title{
+  margin:6px 0 8px;
+  font-family:var(--font-heading);
+  font-size:1.5rem;
+  color:var(--navy);
+}
+.lock-copy{
+  margin-bottom:18px;
+  font-size:.85rem;
+  line-height:1.7;
+  color:var(--text-2);
+}
+.lock-input{
+  width:100%;
+  padding:12px 14px;
+  border:1px solid var(--border);
+  background:var(--white);
+  color:var(--navy);
+  font:inherit;
+  font-size:1rem;
+  letter-spacing:.06em;
+  text-align:center;
+}
+.lock-input:focus{
+  outline:none;
+  border-color:var(--blue-2);
+  box-shadow:0 0 0 4px rgba(37,99,212,.1);
+}
+.lock-unlock{
+  width:100%;
+  margin-top:12px;
+}
+.lock-error{
+  margin-top:12px;
+  color:var(--danger);
+  font-size:.78rem;
+}
+
+/* Command palette */
+.cmd-trigger{
+  display:inline-flex;
+  align-items:center;
+  gap:8px;
+  padding:8px 12px;
+  border:1px solid var(--border);
+  background:var(--white);
+  color:var(--text-2);
+  font-size:.58rem;
+  font-weight:700;
+  letter-spacing:.14em;
+  text-transform:uppercase;
+  cursor:pointer;
+  transition:var(--transition);
+}
+.cmd-trigger kbd{
+  font:inherit;
+  font-size:.5rem;
+  font-weight:700;
+  letter-spacing:.08em;
+  color:var(--text-3);
+  background:var(--white-3);
+  border:1px solid var(--border);
+  padding:2px 6px;
+}
+.cmd-trigger:hover{border-color:var(--blue-2);color:var(--blue-2)}
+
+.cmd-overlay{
+  position:fixed;
+  inset:0;
+  z-index:200;
+  display:grid;
+  place-items:start center;
+  padding-top:12vh;
+  background:rgba(10,22,40,.42);
+  backdrop-filter:blur(4px);
+}
+.cmd-box{
+  width:min(560px,92vw);
+  max-height:min(80vh,640px);
+  display:flex;
+  flex-direction:column;
+  background:var(--white);
+  border:1px solid var(--border);
+  box-shadow:var(--shadow);
+  animation:cmdIn .14s ease;
+}
+@keyframes cmdIn{
+  from{opacity:0;transform:translateY(-8px)}
+  to{opacity:1;transform:none}
+}
+.cmd-search{
+  display:flex;
+  align-items:center;
+  gap:10px;
+  padding:14px 16px;
+  border-bottom:1px solid var(--border-2);
+}
+.cmd-search svg{width:16px;height:16px;stroke:var(--text-3);flex-shrink:0}
+.cmd-search input{
+  flex:1;
+  min-width:0;
+  border:0;
+  outline:none;
+  background:transparent;
+  font:inherit;
+  font-size:1rem;
+  color:var(--navy);
+}
+.cmd-search input::placeholder{color:var(--text-3)}
+.cmd-kbd{
+  font-size:.5rem;
+  font-weight:700;
+  letter-spacing:.12em;
+  color:var(--text-3);
+  border:1px solid var(--border);
+  background:var(--white-3);
+  padding:3px 6px;
+}
+.cmd-list{
+  flex:1 1 auto;
+  min-height:0;
+  overflow-y:auto;
+  padding:8px;
+}
+.cmd-group + .cmd-group{margin-top:6px}
+.cmd-group-title{
+  padding:8px 10px 4px;
+  font-size:.5rem;
+  font-weight:700;
+  letter-spacing:.2em;
+  text-transform:uppercase;
+  color:var(--text-3);
+}
+.cmd-item{
+  display:flex;
+  align-items:center;
+  gap:10px;
+  width:100%;
+  padding:9px 10px;
+  border:1px solid transparent;
+  background:transparent;
+  color:var(--text-2);
+  font-size:.78rem;
+  text-align:left;
+  cursor:pointer;
+  transition:background .12s ease,border-color .12s ease,color .12s ease;
+}
+.cmd-item:hover{background:var(--white-3)}
+.cmd-item.selected{border-color:var(--border);background:var(--sky);color:var(--navy)}
+.cmd-item .cmd-title{flex:1}
+.cmd-item .cmd-suffix{font-size:.5rem;font-weight:700;letter-spacing:.12em;color:var(--text-3)}
+.cmd-item.selected .cmd-suffix{color:var(--blue-2)}
+.cmd-item:focus-visible{outline:none}
+.cmd-empty{padding:20px 10px;text-align:center;font-size:.78rem;color:var(--text-3)}
+.cmd-foot{
+  display:flex;
+  flex-wrap:wrap;
+  gap:12px;
+  padding:9px 14px;
+  border-top:1px solid var(--border-2);
+  background:var(--white-3);
+  font-size:.5rem;
+  font-weight:700;
+  letter-spacing:.14em;
+  text-transform:uppercase;
+  color:var(--text-3);
+}
+.cmd-foot kbd{font:inherit;padding:1px 5px;border:1px solid var(--border);background:var(--white)}
+
+.btn:focus-visible,
+.language-chip:focus-visible,
+.mini-btn:focus-visible,
+.primary-btn:focus-visible,
+.secondary-btn:focus-visible,
+.copy-btn:focus-visible,
+.cmd-trigger:focus-visible{outline:2px solid var(--blue-2);outline-offset:2px}
 </style>
 </head>
 <body>
@@ -968,6 +1300,7 @@ footer{
       <div class="pill"><span class="pill-dot"></span>AI Powered | 10 Languages</div>
     </div>
     <div class="header-side">
+      <button class="cmd-trigger" id="cmdTrigger" type="button">Commands <kbd>⌘K</kbd></button>
     </div>
   </header>
 
@@ -976,8 +1309,44 @@ footer{
     <p>Upload or capture a street sign image. OCR extracts the text and translates it into your chosen language in seconds.</p>
   </div>
 
+  <aside class="sidebar" aria-label="Sections">
+    <div class="sidebar-head">
+      <button class="cmd-trigger sidebar-search" id="sidebarSearch" type="button">Search <kbd>⌘K</kbd></button>
+    </div>
+    <div class="sidebar-label">Workspace</div>
+    <nav class="sidebar-nav">
+      <button class="sidebar-item active" type="button" data-target="panelCapture">
+        <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M23 7 16 12 23 17V7z"></path>
+          <rect x="1" y="5" width="15" height="14" rx="1"></rect>
+        </svg>
+        <span>Capture</span>
+      </button>
+      <button class="sidebar-item" type="button" data-target="panelResults">
+        <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="3" width="18" height="18" rx="2"></rect>
+          <line x1="3" y1="9" x2="21" y2="9"></line>
+          <line x1="9" y1="21" x2="9" y2="9"></line>
+        </svg>
+        <span>Results</span>
+      </button>
+      <button class="sidebar-item" type="button" data-target="languageBlock">
+        <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="10"></circle>
+          <path d="M2 12h20"></path>
+          <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
+        </svg>
+        <span>Languages</span>
+      </button>
+    </nav>
+    <div class="sidebar-foot">
+      <div class="sidebar-meta accent">⌘K commands</div>
+      <div class="sidebar-meta">FastAPI · Tesseract OCR</div>
+    </div>
+  </aside>
+
   <main>
-    <section class="panel">
+    <section class="panel" id="panelCapture">
       <div class="panel-head">
         <div class="panel-num">I</div>
         <div>
@@ -1031,9 +1400,16 @@ footer{
           </svg>
           Capture
         </button>
+        <button class="btn btn-ghost" type="button" id="resetAllBtn">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 12a9 9 0 1 0 3-6.7"></path>
+            <polyline points="3 4 3 9 8 9"></polyline>
+          </svg>
+          Reset
+        </button>
       </div>
 
-      <div class="language-block">
+      <div class="language-block" id="languageBlock">
         <div class="section-label">Select target language</div>
         <div class="language-grid" id="languageGrid">
           <button class="language-chip active" type="button" data-language="en">English<span>Latin</span></button>
@@ -1049,14 +1425,14 @@ footer{
         </div>
       </div>
 
-      <button class="btn btn-primary" id="processBtn" type="button" disabled>
+      <button class="btn btn-primary btn-lg" id="processBtn" type="button" disabled>
         <span class="label">Detect and translate</span>
         <span class="spinner"></span>
       </button>
       <div class="err" id="errorBox" hidden></div>
     </section>
 
-    <section class="panel">
+    <section class="panel" id="panelResults">
       <div class="panel-head">
         <div class="panel-num">II</div>
         <div>
@@ -1116,6 +1492,37 @@ footer{
     <div class="footer-meta">FastAPI | Tesseract OCR | 10 Languages | localhost:8000</div>
   </footer>
 </section>
+
+<div class="cmd-overlay" id="cmdPalette" hidden>
+  <div class="cmd-box" role="dialog" aria-modal="true" aria-label="Command palette">
+    <div class="cmd-search">
+      <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="11" cy="11" r="7"></circle>
+        <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+      </svg>
+      <input id="cmdInput" type="text" placeholder="Type a command or language…" autocomplete="off" spellcheck="false" aria-label="Search commands"/>
+      <span class="cmd-kbd">ESC</span>
+    </div>
+    <div class="cmd-list" id="cmdList" role="listbox" aria-label="Commands"></div>
+    <div class="cmd-foot">
+      <span>↑↓ navigate</span>
+      <span>↵ run</span>
+      <span>esc close</span>
+    </div>
+  </div>
+</div>
+
+<div class="lock-screen" id="lockScreen" hidden>
+  <div class="lock-card">
+    <div class="lock-mark">SL</div>
+    <div class="lock-kicker">SignLens</div>
+    <h2 class="lock-title">Passcode required</h2>
+    <p class="lock-copy">Enter the passcode set for this server to continue.</p>
+    <input class="lock-input" id="passcodeInput" type="password" autocomplete="current-password" placeholder="Passcode" aria-label="Passcode"/>
+    <button class="btn btn-primary lock-unlock" id="unlockBtn" type="button">Unlock</button>
+    <div class="lock-error" id="lockError" hidden>Wrong passcode. Try again.</div>
+  </div>
+</div>
 
 <script>
 const API_BASE = "";
@@ -1438,7 +1845,7 @@ function processImage() {
   formData.append("file", currentBlob, "sign.jpg");
   formData.append("language", selectedLanguage);
 
-  fetch(API_BASE + "/api/upload-image", {
+  apiFetch("/api/upload-image", {
     method: "POST",
     body: formData
   })
@@ -1480,6 +1887,7 @@ function processImage() {
     })
     .catch((error) => {
       resetSteps();
+      if (error.unauthorized) return;
       emptyState.style.display = "grid";
       showError(error.message || "Unable to process the image.");
       setProcessLoading(false);
@@ -1500,10 +1908,365 @@ document.querySelectorAll(".copy-btn").forEach((button) => {
   button.addEventListener("click", () => copyResult(button));
 });
 
+/* Command palette */
+const cmdPalette = document.getElementById("cmdPalette");
+const cmdTrigger = document.getElementById("cmdTrigger");
+const cmdInput = document.getElementById("cmdInput");
+const cmdList = document.getElementById("cmdList");
+let cmdCommands = [];
+let cmdFiltered = [];
+let cmdSelected = 0;
+let cmdFilter = "";
+let cmdReturnFocus = null;
+
+function buildCommands() {
+  const commands = [];
+  Object.keys(LANGUAGE_NAMES).forEach((code) => {
+    commands.push({
+      group: "Languages",
+      title: LANGUAGE_NAMES[code],
+      suffix: code.toUpperCase() + (selectedLanguage === code ? " · current" : ""),
+      run: () => {
+        const chip = document.querySelector('.language-chip[data-language="' + code + '"]');
+        if (chip) selectLanguage(chip);
+        closeCommandPalette();
+      }
+    });
+  });
+  commands.push(
+    {
+      group: "Actions",
+      title: "Upload image",
+      suffix: "FILE",
+      run: () => {
+        closeCommandPalette();
+        fileInput.click();
+      }
+    },
+    {
+      group: "Actions",
+      title: cameraOpen ? "Close camera" : "Open camera",
+      suffix: cameraOpen ? "STOP" : "CAM",
+      run: () => {
+        closeCommandPalette();
+        toggleCamera();
+      }
+    },
+    {
+      group: "Actions",
+      title: "Copy detected text",
+      suffix: "COPY",
+      run: () => {
+        closeCommandPalette();
+        copyResult(document.querySelector('[data-copy-target="detectedText"]'));
+      }
+    },
+    {
+      group: "Actions",
+      title: "Copy translation",
+      suffix: "COPY",
+      run: () => {
+        closeCommandPalette();
+        copyResult(document.querySelector('[data-copy-target="translatedText"]'));
+      }
+    },
+    {
+      group: "Actions",
+      title: "Clear canvas and results",
+      suffix: "RESET",
+      run: () => {
+        closeCommandPalette();
+        resetAll();
+      }
+    }
+  );
+  return commands;
+}
+
+function resetAll() {
+  if (cameraOpen) stopCamera();
+  currentBlob = null;
+  fileInput.value = "";
+  clearError();
+  resetPreview();
+  resetResults();
+  processBtn.disabled = true;
+}
+
+function renderList() {
+  if (!cmdFiltered.length) {
+    cmdList.innerHTML = '<div class="cmd-empty">No matching commands</div>';
+    return;
+  }
+  const groups = [];
+  cmdFiltered.forEach((cmd, index) => {
+    const last = groups[groups.length - 1];
+    if (!last || last.name !== cmd.group) groups.push({ name: cmd.group, items: [] });
+    groups[groups.length - 1].items.push({ cmd, index });
+  });
+  cmdList.innerHTML = groups
+    .map(
+      (group) =>
+        '<div class="cmd-group"><div class="cmd-group-title">' +
+        group.name +
+        "</div>" +
+        group.items
+          .map(
+            ({ cmd, index }) =>
+              '<button type="button" class="cmd-item' +
+              (index === cmdSelected ? " selected" : "") +
+              '" role="option" aria-selected="' +
+              (index === cmdSelected) +
+              '" data-index="' +
+              index +
+              '"><span class="cmd-title">' +
+              cmd.title +
+              "</span>" +
+              (cmd.suffix ? '<span class="cmd-suffix">' + cmd.suffix + "</span>" : "") +
+              "</button>"
+          )
+          .join("") +
+        "</div>"
+    )
+    .join("");
+  const selected = cmdList.querySelector(".cmd-item.selected");
+  if (selected && selected.scrollIntoView) selected.scrollIntoView({ block: "nearest" });
+}
+
+function applyFilter() {
+  const query = cmdFilter.trim().toLowerCase();
+  cmdFiltered = query
+    ? cmdCommands.filter((cmd) =>
+        (cmd.group + " " + cmd.title + " " + (cmd.suffix || "")).toLowerCase().includes(query)
+      )
+    : cmdCommands;
+  if (cmdSelected >= cmdFiltered.length) cmdSelected = Math.max(0, cmdFiltered.length - 1);
+  if (cmdSelected < 0) cmdSelected = 0;
+  renderList();
+}
+
+function openCommandPalette() {
+  cmdCommands = buildCommands();
+  cmdFilter = "";
+  cmdSelected = 0;
+  cmdInput.value = "";
+  cmdPalette.hidden = false;
+  document.body.style.overflow = "hidden";
+  cmdReturnFocus = document.activeElement;
+  applyFilter();
+  cmdInput.focus();
+}
+
+function closeCommandPalette() {
+  if (cmdPalette.hidden) return;
+  cmdPalette.hidden = true;
+  document.body.style.overflow = "";
+  const returnTarget = cmdReturnFocus && cmdReturnFocus !== document.body ? cmdReturnFocus : cmdTrigger;
+  returnTarget.focus();
+}
+
+cmdTrigger.addEventListener("click", openCommandPalette);
+cmdPalette.addEventListener("click", (event) => {
+  if (event.target === cmdPalette) closeCommandPalette();
+});
+cmdInput.addEventListener("input", () => {
+  cmdFilter = cmdInput.value;
+  cmdSelected = 0;
+  applyFilter();
+});
+cmdList.addEventListener("click", (event) => {
+  const item = event.target.closest(".cmd-item");
+  if (!item) return;
+  const cmd = cmdFiltered[Number(item.dataset.index)];
+  if (cmd) cmd.run();
+});
+cmdInput.addEventListener("keydown", (event) => {
+  if (event.key === "ArrowDown") {
+    event.preventDefault();
+    cmdSelected = Math.min(cmdSelected + 1, Math.max(0, cmdFiltered.length - 1));
+    renderList();
+  } else if (event.key === "ArrowUp") {
+    event.preventDefault();
+    cmdSelected = Math.max(cmdSelected - 1, 0);
+    renderList();
+  } else if (event.key === "Enter") {
+    event.preventDefault();
+    const cmd = cmdFiltered[cmdSelected];
+    if (cmd) cmd.run();
+  } else if (event.key === "Escape") {
+    event.preventDefault();
+    closeCommandPalette();
+  }
+});
+
+document.addEventListener("keydown", (event) => {
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+    event.preventDefault();
+    if (cmdPalette.hidden) openCommandPalette();
+    else closeCommandPalette();
+    return;
+  }
+  if (!cmdPalette.hidden && event.key === "Escape") {
+    event.preventDefault();
+    closeCommandPalette();
+  }
+});
+
+/* Passcode gate */
+const lockScreen = document.getElementById("lockScreen");
+const passcodeInput = document.getElementById("passcodeInput");
+const unlockBtn = document.getElementById("unlockBtn");
+const lockError = document.getElementById("lockError");
+let authToken = localStorage.getItem("signlens_token") || "";
+let authRequired = false;
+
+function showLock() {
+  lockScreen.hidden = false;
+  passcodeInput.value = "";
+  lockError.hidden = true;
+  passcodeInput.focus();
+}
+
+function hideLock() {
+  lockScreen.hidden = true;
+}
+
+async function unlock() {
+  const value = passcodeInput.value.trim();
+  if (!value) return;
+  lockError.hidden = true;
+  try {
+    const response = await fetch(API_BASE + "/api/health", {
+      headers: { "X-Auth-Token": value }
+    });
+    if (response.status === 401 || !response.ok) {
+      lockError.hidden = false;
+      passcodeInput.focus();
+      return;
+    }
+    authToken = value;
+    localStorage.setItem("signlens_token", authToken);
+    hideLock();
+    checkBackend();
+  } catch (error) {
+    lockError.hidden = false;
+  }
+}
+
+unlockBtn.addEventListener("click", unlock);
+passcodeInput.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    unlock();
+  }
+});
+
+async function initAuth() {
+  authToken = localStorage.getItem("signlens_token") || "";
+  try {
+    const response = await fetch(
+      API_BASE + "/api/health",
+      authToken ? { headers: { "X-Auth-Token": authToken } } : {}
+    );
+    if (response.status === 401) {
+      authToken = "";
+      localStorage.removeItem("signlens_token");
+      showLock();
+    } else {
+      const data = await response.json().catch(() => ({}));
+      authRequired = Boolean(data.auth_required);
+      if (authRequired && !authToken) showLock();
+      if (!authRequired && authToken) {
+        authToken = "";
+        localStorage.removeItem("signlens_token");
+      }
+    }
+  } catch (error) {
+    // Offline: leave the lock alone; the status bar reports the backend.
+  }
+  checkBackend();
+}
+
+function apiFetch(path, options = {}) {
+  const headers = Object.assign({}, options.headers || {});
+  if (authToken) headers["X-Auth-Token"] = authToken;
+  return fetch(API_BASE + path, Object.assign({}, options, { headers })).then((response) => {
+    if (response.status === 401) {
+      authToken = "";
+      localStorage.removeItem("signlens_token");
+      showLock();
+      const error = new Error("passcode_required");
+      error.unauthorized = true;
+      throw error;
+    }
+    return response;
+  });
+}
+
+/* Sidebar navigation */
+const sidebarItems = Array.from(document.querySelectorAll(".sidebar-item"));
+
+function setSidebarActive(target) {
+  sidebarItems.forEach((item) => {
+    item.classList.toggle("active", item.dataset.target === target);
+  });
+}
+
+function scrollToTarget(target) {
+  const section = document.getElementById(target);
+  if (!section) return;
+  section.scrollIntoView({ behavior: "smooth", block: "start" });
+  setSidebarActive(target);
+}
+
+sidebarItems.forEach((item) => {
+  item.addEventListener("click", () => scrollToTarget(item.dataset.target));
+});
+
+const sidebarSearch = document.getElementById("sidebarSearch");
+if (sidebarSearch) {
+  sidebarSearch.addEventListener("click", openCommandPalette);
+}
+
+const resetAllBtn = document.getElementById("resetAllBtn");
+if (resetAllBtn) {
+  resetAllBtn.addEventListener("click", resetAll);
+}
+
+let sidebarTicking = false;
+function updateSidebarActive() {
+  const marker = window.scrollY + 180;
+  let current = "panelCapture";
+  ["panelCapture", "languageBlock", "panelResults"].forEach((id) => {
+    const section = document.getElementById(id);
+    if (section && section.getBoundingClientRect().top + window.scrollY <= marker) {
+      current = id;
+    }
+  });
+  setSidebarActive(current);
+}
+
+window.addEventListener("scroll", () => {
+  if (sidebarTicking) return;
+  sidebarTicking = true;
+  window.requestAnimationFrame(() => {
+    updateSidebarActive();
+    sidebarTicking = false;
+  });
+}, { passive: true });
+
+updateSidebarActive();
+
 resetPreview();
 resetResults();
-checkBackend();
+initAuth();
 setInterval(checkBackend, 5000);
+
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/sw.js").catch(() => {});
+  });
+}
 </script>
 </body>
 </html>
