@@ -36,10 +36,57 @@ Kannada · Telugu · Tamil · Marathi · Malayalam · Hindi · English · French
 - `TRANSLATION_TIMEOUT` — seconds allowed for the translation upstream (default 15). Timeouts return 504, failures 503.
 - `ALLOWED_ORIGINS` — comma-separated list of origins allowed to call the API from a browser. Empty by default: the app is same-origin, and no wildcard-with-credentials CORS is opened.
 - `ACCESS_TOKEN` — when set, uploads require this passcode. The web app prompts for it and sends it as an `X-Auth-Token` header. Leave it unset only for trusted local use.
+- `RATE_LIMIT_PER_MINUTE` — uploads allowed per client IP per 60 seconds (default 60). Exceeding it returns 429 `rate_limited` with `Retry-After`. `/api/health` is not counted. The counter is in memory, so it is per process: run one worker, or front the app with a proxy that limits.
+- `OCR_MAX_CONCURRENCY` — uploads allowed to run OCR at once (default 2). Auto-detection spawns one Tesseract process per candidate language, so this caps the total subprocess fan-out. If no slot is free within `OCR_WAIT_SECONDS`, the upload returns 503 `ocr_busy`.
+- `OCR_WAIT_SECONDS` — how long an upload waits for an OCR slot (default 5).
+- `TRANSLATOR_MAX_CONCURRENCY` — in-flight translation calls (default 4, matching the worker pool). A call that can't get a slot within 5 seconds returns 504.
 
 ## Run on iPhone (PWA)
 
-The app is installable from the browser. Serve it over HTTPS (the included Docker image works on most hosts, or use a tunnel for a local server), then in iPhone Safari open the URL, choose Share, and select Add to Home Screen. Set `ACCESS_TOKEN` on the server before launching if the app is not on a trusted network. The installed shell works offline, but OCR and translation need the server running.
+The app is a progressive web app: once it is served over HTTPS it can be added to the home
+screen and run full-screen, with the camera and the app shell available from the home screen.
+OCR and translation still run on the server, so the server has to be reachable.
+
+### Put it on a public HTTPS URL
+
+iOS only allows service workers and camera access over HTTPS (or localhost). Options:
+
+- Railway, which matches this repo: push the branch to GitHub, create a new Railway project from
+  the repo, and let the Dockerfile build. It reads `$PORT`, installs the Tesseract language
+  packs, and health-checks `/api/health`. Add `ACCESS_TOKEN` under the service's variables if
+  the app is not on a trusted network. Railway gives you an HTTPS URL such as
+  `https://<service>.uprailway.app`.
+- Any other Docker host (Fly.io, Render, a VPS) works the same way: build the Dockerfile, expose
+  `$PORT`, and serve the app and API from the same origin so no CORS is involved.
+- Quick test from this machine: keep the server running and put a tunnel in front of
+  http://localhost:8000 (Cloudflare Tunnel or ngrok). The URL works only while the tunnel and
+  the machine are running.
+
+Do not open a plain `http://192.168.x.x:8000` address on the phone: service workers and the
+camera will not work there.
+
+### Install it
+
+1. Open the HTTPS URL in Safari, not Chrome.
+2. Share → Add to Home Screen → Add. The icon comes from `/icons/icon-180.png`.
+3. Open it from the home screen. If a passcode is set, enter it once; it is kept on the device.
+
+### Use it
+
+- "Open camera" uses the rear camera and captures a frame; "Upload image" picks a photo from
+  the library. Both work in standalone mode.
+- Results need the server. The cached shell loads offline, but OCR and translation fail until
+  the server is reachable.
+- After deploying a new version the service worker updates on the next visit; if the old screen
+  persists, close and reopen the app, or clear website data for the site.
+
+### Notes
+
+- The passcode is a shared secret kept in the device's local storage. Clearing website data
+  removes it; there are no per-user accounts.
+- The home-screen icon is tied to the URL. If the deployment URL changes, reinstall.
+- iOS may reclaim cache under storage pressure. The app shell is small; the preprocessed image
+  is returned by the server and is not cached.
 
 ## OCR languages
 

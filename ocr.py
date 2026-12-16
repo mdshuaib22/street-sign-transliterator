@@ -1,5 +1,7 @@
 import os
+import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import contextmanager
 from functools import lru_cache
 
 import pytesseract
@@ -34,6 +36,28 @@ _SCRIPT_RANGES = {
 CANDIDATE_LANGUAGES = (
     "eng hin mar ben guj pan ori tam tel kan mal asm ara".split()
 )
+
+# Auto-detection spawns one Tesseract process per candidate language (plus a
+# combined pass for bilingual signs), so concurrency here caps the total number
+# of subprocesses the process can fan out to.
+_OCR_SEMAPHORE = threading.BoundedSemaphore(
+    max(1, int(os.getenv("OCR_MAX_CONCURRENCY", "2")))
+)
+
+
+class OcrBusyError(Exception):
+    """No OCR slot was acquired within the wait budget."""
+
+
+@contextmanager
+def ocr_slot(timeout: float = 5.0):
+    """Hold one OCR slot for the duration of the block."""
+    if not _OCR_SEMAPHORE.acquire(timeout=timeout):
+        raise OcrBusyError()
+    try:
+        yield
+    finally:
+        _OCR_SEMAPHORE.release()
 
 
 @lru_cache(maxsize=1)

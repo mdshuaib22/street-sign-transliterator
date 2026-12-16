@@ -1,14 +1,23 @@
 import os
 import secrets
+import threading
+import time
 import uuid
+from collections import deque
 
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException
 
-from ocr import CANDIDATE_LANGUAGES, extract_text_with_source
+from ocr import (
+    CANDIDATE_LANGUAGES,
+    OcrBusyError,
+    extract_text_with_source,
+    ocr_slot,
+)
 from translator import TranslationError, TranslationTimeoutError, translate_text
 from vision import encode_png_base64, load_image, preprocess_for_ocr
 
@@ -21,6 +30,9 @@ TRANSLATION_TIMEOUT = float(os.getenv("TRANSLATION_TIMEOUT", "15"))
 ALLOWED_ORIGINS = [o.strip() for o in os.getenv("ALLOWED_ORIGINS", "").split(",") if o.strip()]
 SUPPORTED_LANGUAGES = {"en", "kn", "te", "ta", "mr", "ml", "hi", "fr", "es", "ar"}
 ACCESS_TOKEN = os.getenv("ACCESS_TOKEN", "").strip()
+RATE_LIMIT_PER_MINUTE = int(os.getenv("RATE_LIMIT_PER_MINUTE", "60"))
+RATE_LIMIT_WINDOW_SECONDS = 60
+OCR_WAIT_SECONDS = float(os.getenv("OCR_WAIT_SECONDS", "5"))
 
 app = FastAPI(title="SignLens Translation API")
 
@@ -93,9 +105,54 @@ def _error(request, status, code, message, field_errors=None, retryable=False,
     return JSONResponse(status_code=status, content=body, headers=headers)
 
 
+def _client_ip(request: Request) -> str:
+    client = getattr(request, "client", None)
+    return client.host if client else "unknown"
+
+
+_RATE_LOG: dict[str, deque] = {}
+_RATE_LOCK = threading.Lock()
+
+
+def _take_rate_slot(request: Request) -> int | None:
+    """Consume one rate-limit slot, or return seconds until the caller may retry."""
+    if RATE_LIMIT_PER_MINUTE <= 0:
+        return None
+    now = time.monotonic()
+    ip = _client_ip(request)
+    with _RATE_LOCK:
+        if len(_RATE_LOG) > 10000:
+            _RATE_LOG.clear()
+        hits = _RATE_LOG.setdefault(ip, deque())
+        while hits and now - hits[0] >= RATE_LIMIT_WINDOW_SECONDS:
+            hits.popleft()
+        if len(hits) >= RATE_LIMIT_PER_MINUTE:
+            return max(1, int(RATE_LIMIT_WINDOW_SECONDS - (now - hits[0])) + 1)
+        hits.append(now)
+        return None
+
+
 @app.middleware("http")
 async def request_context(request: Request, call_next):
     request.state.request_id = str(uuid.uuid4())
+    request_id = request.state.request_id
+
+    # Reject an obviously oversized body before the parser buffers it. The
+    # allowance covers multipart boundaries and headers; the exact file size is
+    # still checked in the handler.
+    if request.method == "POST" and request.url.path == "/api/upload-image":
+        length = request.headers.get("content-length")
+        if length and length.isdigit() and int(length) > MAX_UPLOAD_BYTES + 65536:
+            response = _error(
+                request,
+                413,
+                "payload_too_large",
+                "The uploaded image is too large.",
+                extra={"limit_bytes": MAX_UPLOAD_BYTES},
+            )
+            response.headers["X-Request-ID"] = request_id
+            return response
+
     try:
         response = await call_next(request)
     except Exception:
@@ -151,6 +208,16 @@ async def process_image(request: Request, file: UploadFile = File(...),
                         language: str = Form("en"),
                         source_language: str = Form("auto")):
     """Handle image upload, preprocessing, OCR, and translation."""
+    retry_after = _take_rate_slot(request)
+    if retry_after is not None:
+        raise ApiError(
+            429,
+            "rate_limited",
+            "Too many uploads. Try again shortly.",
+            retryable=True,
+            retry_after=retry_after,
+        )
+
     target = language.strip().lower()
     if target not in SUPPORTED_LANGUAGES:
         raise ApiError(
@@ -200,8 +267,17 @@ async def process_image(request: Request, file: UploadFile = File(...),
     thresh = preprocess_for_ocr(img)
 
     try:
-        detected_text, avg_confidence, used_source = extract_text_with_source(
-            thresh, source
+        with ocr_slot(timeout=OCR_WAIT_SECONDS):
+            detected_text, avg_confidence, used_source = extract_text_with_source(
+                thresh, source
+            )
+    except OcrBusyError:
+        raise ApiError(
+            503,
+            "ocr_busy",
+            "The OCR service is busy. Try again shortly.",
+            retryable=True,
+            retry_after=3,
         )
     except Exception:
         raise ApiError(

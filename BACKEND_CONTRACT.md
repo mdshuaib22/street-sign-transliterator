@@ -1,77 +1,158 @@
-# SignLens — Backend Service Contract (prepared, not observed)
+# SignLens — Backend Service Contract v3
 
-Status: prepared from source inspection on 2026-11-25. No server was started, no endpoint was called, no test was run, and no code was changed. A contract is not a running service.
+Status: prepared 2026-12-16 from source inspection, with the hardening in this file implemented
+and verified (see observed_integration_evidence/v1). No server was left running, no migration was
+applied, and no deployment was performed. A contract is not a running service.
+
+Supersedes v2 (2026-12-16) and the 2026-11-25 draft. v2 described an earlier build: no passcode,
+no request ids, no 413/503/504 mapping, a wildcard CORS origin, no `/sw.js` or
+`/manifest.webmanifest`, and — falsely — that 404/405 returned the error envelope. Today's work
+closed those and added rate limiting, OCR concurrency bounds, translator slot accounting, and
+tests for the passcode paths and unknown routes.
+
+Stack: Python 3.11 (Docker `python:3.11-slim`), FastAPI 0.111.0, uvicorn 0.29.0,
+python-multipart 0.0.9, Pillow 10.3.0, numpy 1.26.4, opencv-python-headless 4.9.0.80,
+pytesseract 0.3.10, curl-cffi 0.17.1, requests 2.31.0, pytest 8.2.2. Datastore: none.
+`deep-translator` is no longer imported by the application and has been removed from
+requirements.txt. An untracked scratch file at the repo root (`import base64.py`) still imports it;
+delete that file or restore the pin if the experiment is still wanted.
+
+Per-stack note: the skill's references are stack-neutral (`service-contract.md`,
+`schema-migration.md`, `consumer-impact.md`, `contract-tests.md`). There is no FastAPI-specific
+reference in this skill set, so the executor reads `main.py` as the nearest sibling handler plus
+FastAPI's own routing, dependency-injection, and validation docs.
 
 ## backend_service_contract/v1
 
-Surface (observed in `main.py`):
-
-| Endpoint | Operation | Safe / idempotent | Caller class | Request | Response (observed) | Rate / latency / payload bound |
+| Route | Operation | Safe / idempotent | Caller class | Request | Response (observed) | Bounds |
 | --- | --- | --- | --- | --- | --- | --- |
-| `GET /` | Serve `index.html` via `FileResponse` | Safe | public browser | none | `text/html` | unknown / unknown / not applicable |
-| `GET /api/health` | Liveness probe | Safe | public browser, machine probe | none | `{"status":"ok"}` | unknown / unknown / not applicable |
-| `POST /api/upload-image` | Decode → preprocess → OCR → translate → encode preview | No persisted effect; idempotent by input, but each call spends an upstream translation request | public browser | `multipart/form-data`: `file` (required), `language` (form string, default `en`) | `{"confidence": float, "detected_text": str, "translated_text": str, "preprocessed_image": str}` | unknown / unknown / unknown |
+| `GET /` | Serve `index.html` via `FileResponse` | Safe | public browser | none | `text/html` | none |
+| `GET /api/health` | Liveness + passcode probe; not counted against the rate limit | Safe | public browser, machine probe | optional `X-Auth-Token` header | `version`, `status: "ok"`, `request_id`, `auth_required` | none |
+| `POST /api/upload-image` | Reject oversized `Content-Length` → rate-limit check → decode → preprocess → OCR (bounded concurrency) → translate (bounded pool) → return preview | No persisted effect; not idempotent in cost (each call spends OCR and possibly a translation request) | public browser; passcode-protected when `ACCESS_TOKEN` is set | `multipart/form-data`: `file` (required), `language` (default `en`), `source_language` (default `auto`) | Flat success: `version`, `status` (`ok` / `no_text`), `request_id`, `confidence`, `detected_text`, `source_language`, `translated_text`, `preprocessed_image` | `MAX_UPLOAD_BYTES` default 10 MiB, `TRANSLATION_TIMEOUT` default 15 s, 60 uploads/min/IP, 2 concurrent OCR slots, 4 in-flight translations |
+| `GET /sw.js` | Serve service worker | Safe | public browser (PWA) | none | `text/javascript`, `Cache-Control: no-cache` | none |
+| `GET /manifest.webmanifest` | Serve web manifest | Safe | public browser (PWA) | none | `application/manifest+json` | none |
+| `GET /icons/*` | Static assets | Safe | public browser (PWA) | path | file bytes | none |
 
-Supporting domain modules: `vision.py` (decode, grayscale + Otsu threshold, base64 PNG), `ocr.py` (Tesseract `image_to_data`, average confidence), `translator.py` (deep-translator `GoogleTranslator`, source `auto`).
+Config: `MAX_UPLOAD_BYTES` (default 10485760), `TRANSLATION_TIMEOUT` (default 15),
+`RATE_LIMIT_PER_MINUTE` (default 60, `0` disables), `OCR_MAX_CONCURRENCY` (default 2),
+`OCR_WAIT_SECONDS` (default 5), `TRANSLATOR_MAX_CONCURRENCY` (default 4),
+`ALLOWED_ORIGINS` (empty → no CORS middleware), `ACCESS_TOKEN` (empty → no auth).
 
-Concurrency and integrity: the endpoint keeps no state and writes no rows, so uniqueness constraints, stored idempotency keys, and lost-update guards are not applicable today. The retry guard that *is* needed is a client-side bound: a replay duplicates the upstream translation call. If scan history is added later, every write two requests can reach must name its guard before handoff.
+Concurrency and integrity: no datastore, no rows, no uniqueness constraint, no stored idempotency
+key, no lost-update guard. The endpoint is stateless; every call is independent. The real guard
+is cost, and it now exists in three places: a per-IP rate limit, a semaphore bounding OCR
+subprocess fan-out, and a semaphore plus fixed worker pool bounding translation calls.
 
-Boundaries that are **not** in this contract: no auth endpoints are designed. The trust model is unresolved (see auth map), so adding login/session endpoints would assume a decision the repository does not make.
-
-Blocking inputs still unknown from the repository: expected request rate, latency target, maximum upload size, deployment exposure, and whether the app is reachable outside localhost. Rate limits, timeouts, and payload caps must not be chosen until these are answered.
+Load characteristics, now bounded rather than open:
+- OCR: auto-detection runs up to 13 Tesseract invocations in parallel per upload (plus a combined
+  `eng+<lang>` pass for bilingual signs). `OCR_MAX_CONCURRENCY` caps concurrent uploads, so the
+  process can fan out to at most ~14 x that many subprocesses.
+- Translation: a module pool of 4 workers with a matching semaphore. A call that cannot acquire
+  a slot within 5 seconds raises `TranslationTimeoutError` → 504 instead of queueing. The slot
+  is released when the worker finishes, not when the client gives up, so a timed-out call cannot
+  be silently replaced and the pool cannot be overrun.
 
 ## auth_boundary_map/v1
 
 | Path | Caller class | Authentication | Authorization | Failure mode when missing |
 | --- | --- | --- | --- | --- |
-| `GET /` | public browser | none | none | any internet caller reaches the app shell |
-| `GET /api/health` | public browser, machine probe | none | none | any caller can probe availability |
-| `POST /api/upload-image` | public browser | none | none | any caller can spend OCR and translation resources; no per-caller attribution |
+| `GET /`, `/sw.js`, `/manifest.webmanifest`, `/icons/*` | public browser | none | none | any internet caller can reach the shell and static assets |
+| `GET /api/health` | public browser, machine probe | none required; token optional and checked when supplied | none | 200 with `auth_required: true` when a passcode is configured and no token is sent; only the flag is disclosed. Exempt from rate limiting |
+| `POST /api/upload-image` | public browser | none when `ACCESS_TOKEN` is unset; shared passcode via `X-Auth-Token` when set | none beyond "holds the passcode" | 401 `unauthorized` when the token is missing or wrong; `compare_digest` is used |
 
-Where trust changes today: **nowhere on the server.** `index.html` has a demo login gate (`DEMO_AUTH`, `handleLogin`) that compares email and password in client-side JavaScript and hides a DOM section on success. It sends no credential and no token to the API. It is a UI state, not an authentication boundary.
+Where trust changes: exactly two places, `require_token` (a FastAPI dependency on the upload
+route) and the inline token check in `health_check`. There is no identity, no per-user scope,
+no session, and no role. `ACCESS_TOKEN` is a shared secret, not authentication of a person.
 
-Additional observed risk: `CORSMiddleware` uses `allow_origins=["*"]` together with `allow_credentials=True`, `allow_methods=["*"]`, `allow_headers=["*"]`. Any origin can drive the API from a browser.
+`auth_required` means "a passcode is configured on the server", not "this caller is
+authenticated". The frontend uses it to decide whether to show the lock screen; a valid token
+still returns `true`, and the frontend relies on the token it already holds. Changing the field
+to a per-request answer would break `initAuth`, which clears a stored token when the flag is
+false — so it stays as is.
 
-Authentication (who) and authorization (may they) are deliberately separate rows once a model is chosen. Stop condition: do not design login, token, or per-user routes until the owner states the trust model, where identity is established (proxy, middleware, or dependency), and what an authenticated caller may do that an unauthenticated one may not.
+Observed risks:
+- The frontend stores the passcode in `localStorage` (`signlens_token`) and resends it on every
+  request. Any XSS on the origin reads it. There is no CSRF token, but the custom header means
+  simple form posts cannot forge the request; a CORS wildcard with credentials would change that,
+  and CORS is off unless `ALLOWED_ORIGINS` is set.
+- With `ACCESS_TOKEN` unset the API is fully public and spends upstream translation calls. The
+  README says this is intentional for local use, not a security property.
+- The rate limiter keys on the socket peer address, not `X-Forwarded-For`, so a reverse proxy
+  will see every caller as the proxy unless the app is configured to trust it. Behind a proxy the
+  limit becomes a limit per proxy IP.
 
 ## error_path_table/v1
 
-Current handling versus the required contract. "Current" is observed source behaviour; "required" is the proposed contract, not implemented.
+"Current" is observed source behaviour, the passing suite, and the live smoke run. "Required" is
+what the contract requires the code to keep doing.
 
-| Failure mode | Current behaviour | Required status / code | Required body shape | Retryable | Log / redaction |
+| Failure mode | Current behaviour | Status / code | Body | Retryable | Log / redaction |
 | --- | --- | --- | --- | --- | --- |
-| Missing `file` part | FastAPI 422 | 422 `validation_error` | error envelope with field path `file` | no | log field name, never file bytes |
-| Invalid `language` code | upstream error string returned inside HTTP 200 `translated_text` | 422 `unsupported_language` | error envelope with field path `language` and allowed values | no | log requested code |
-| Undecodable / corrupted image | `ValueError` → catch-all → 500 with raw `str(e)` | 422 `invalid_image` | error envelope, no exception text | no | log decode result, never body |
-| Empty OCR result | HTTP 200 with `detected_text: "No text detected."` | 200 with explicit `detected_text: null` plus `no_text` status, or 422 — owner decision | success envelope with a machine-readable status | no | log confidence and word count |
-| Translation upstream unreachable | HTTP 200 with `translated_text: "[Translation Error]…"` | 503 `translation_unavailable` | error envelope, `Retry-After` | yes, bounded backoff | log upstream identity and duration |
-| Translation upstream timeout | no timeout configured; library default applies | 504 `upstream_timeout` | error envelope | yes, bounded backoff | log duration and budget |
-| Tesseract binary missing | catch-all → 500 with raw OS path/string | 503 `ocr_unavailable` | error envelope | yes, after operator action | log dependency identity, never stack trace to client |
-| Payload over bound | none; whole body read into memory | 413 `payload_too_large` | error envelope naming the bound | no | log size, never bytes |
-| Rate limit / quota | none | 429 `rate_limited` | error envelope naming limit, `Retry-After` | yes, after `Retry-After` | log caller class and limit, never credentials |
-| Frontend source file missing | `FileResponse` raises → 500 | 500 `internal_error` | error envelope, no detail | no | log absolute path server-side only |
-| Any unhandled exception | 500 with `detail: str(e)` | 500 `internal_error` with request id | error envelope, no exception text | no | log stack server-side, redact inputs |
+| Missing `file` part | `RequestValidationError` handler | 422 `validation_error` | `detail`, `error{field_errors:[{field:"file"}]}` | no | field name only |
+| Unsupported `language` | explicit check | 422 `unsupported_language` | `field_errors` + `supported_languages` | no | requested code |
+| Unsupported `source_language` | explicit check | 422 `unsupported_source_language` | + `supported_source_languages` | no | requested code |
+| Empty upload (`b""`) | explicit check | 422 `invalid_image` | `field_errors` on `file` | no | size only |
+| Undecodable image | `load_image` raises `ValueError` | 422 `invalid_image` | `detail` = vendor message, `field_errors` on `file` | no | decode result, never bytes |
+| Body over `MAX_UPLOAD_BYTES` by more than 64 KiB | middleware rejects on `Content-Length` before parsing | 413 `payload_too_large` | `limit_bytes`, `X-Request-ID` | no | size, never bytes |
+| Body over the exact file-size bound | handler reads `MAX+1` and rejects | 413 `payload_too_large` | `limit_bytes` | no | size, never bytes |
+| Rate limit exceeded | per-IP counter in the handler | 429 `rate_limited` | `detail`, `error{retryable:true}`, `Retry-After` | yes, after `Retry-After` | IP and limit, never credentials |
+| No OCR slot within `OCR_WAIT_SECONDS` | `ocr_slot` raises `OcrBusyError` | 503 `ocr_busy` | generic message, `Retry-After: 3` | yes | slot state and wait |
+| OCR raises (missing binary, bad traineddata) | any exception around `extract_text_with_source` | 503 `ocr_unavailable` | generic message, `Retry-After: 5` | yes | exception text server-side |
+| Translation cannot get a pool slot | `_TRANSLATOR_SLOTS.acquire` times out | 504 `upstream_timeout` | generic message, `Retry-After: 5` | yes | pool size and wait |
+| Translation upstream timeout | per-attempt HTTP budget shared across transports | 504 `upstream_timeout` | generic message, `Retry-After: 5` | yes | duration and budget |
+| Translation failure after both transports | `TranslationError` | 503 `translation_unavailable` | generic message, `Retry-After: 10` | yes | upstream identity, duration |
+| No text found | OCR returns sentinel; translation skipped | 200, `status: "no_text"`, `translated_text` echoes the sentinel | success shape | n/a | confidence and word count |
+| Unhandled exception | middleware catches, logs traceback, returns envelope | 500 `internal_error` | generic message, `request_id` | no | stack server-side, redacted inputs |
+| Unknown route or method | `HTTPException` handler registered on Starlette's class | 404/405 `http_error` | `detail` + `error` envelope | no | path only |
 
-The 200-with-error-string rows are the most damaging: the frontend reads them as success and shows the error text as translated output. They must be converted to real error statuses, which is a breaking change graded below.
+Gaps, stated plainly:
+- The 413 pre-check trusts `Content-Length`; a chunked body or a lying header is not caught there,
+  and Starlette still buffers the body before the handler sees it. A proxy body-limit is the only
+  real ceiling for those cases.
+- The rate limiter and the OCR/translator semaphores are per process. Running multiple uvicorn
+  workers or replicas multiplies the effective limits; the Dockerfile runs a single worker.
+- No 429 path exists for `/api/health` by design, and there is no global request-rate limit on
+  the static routes.
+- The translator fallback uses a second HTTP client with the remaining budget; if both fail the
+  result is 503. There is no retry beyond that second attempt.
 
 ## response_shape_contract/v1
 
-Observed: each endpoint invents its own bare object. There is no version, no request id, and no stable error code. The frontend branches on `payload.detail || payload.message || "Server error " + status`.
+Observed shapes, which the frontend is built against:
 
-Proposed canonical shape for the whole surface:
+Success (flat, not nested under `data`):
+`{"version": 1, "status": "ok" | "no_text", "request_id": "...", ...endpoint fields}`
 
-- Success: `{ "version": 1, "request_id": "...", "data": { ...endpoint-specific payload... } }`
-- Error: `{ "version": 1, "request_id": "...", "error": { "code": "stable_machine_code", "message": "human readable", "field_errors": [{"field": "language", "message": "..."}], "retryable": false } }`
+Error:
+`{"detail": "human readable", "version": 1, "request_id": "...",
+  "error": {"code": "stable_code", "message": "...", "field_errors": [{"field": "...", "message": "..."}],
+            "retryable": false}}`
+plus `Retry-After` on 429, 503, and 504.
 
-Rules: clients branch on `error.code`, never on `message`; a field is absent or present, never sometimes `null`; one time representation across the surface; 429 and 503 carry `Retry-After`; no pagination exists today, so if scan history is added use one cursor style keyed on `(created_at, id)` with a server-side maximum page size.
+Rules the surface keeps, and should keep:
+- Clients branch on `error.code`, never on `message`; the frontend falls back to
+  `payload.detail || payload.message || "Server error " + status`, so `detail` must stay.
+- `version` and `request_id` are present on every response, including 404/405 and the early 413,
+  and are echoed in `X-Request-ID`.
+- `field_errors` is always an array (possibly empty), never absent.
+- No pagination exists; no cursor contract is needed today. If scan history is added, use one
+  cursor style keyed on `(created_at, id)` with a server-side maximum page size.
 
-Compatibility during the window: keep the current top-level fields on `/api/upload-image` alongside `data`, and keep `detail` on errors alongside `error`, so the deployed frontend keeps working while it migrates. Remove the legacy fields only at sunset.
+Compatibility: this revision added codes and headers but removed no field and changed no status
+that the frontend reads, so it is not a breaking change and no window or sunset applies. If a
+future change removes `detail`, flattens to a `data` envelope, or changes a status, name each
+consumer first — `index.html` is the only in-repo one — then keep both shapes for a window and
+set a sunset date. External callers are not enumerable.
 
 ## schema_migration_plan/v1
 
-Not applicable. The service has no datastore, ORM, tables, or migration tooling; all state is in the request and the client. No expand/backfill/switch/contract order is required, and there is no migration rollback point to name.
+Not applicable. No datastore, ORM, tables, migration tooling, or persisted state; all state is
+in the request and the client. No expand/backfill/switch/contract order and no rollback point.
 
-If scan history, rate-limit counters, or stored idempotency keys are added, this section becomes applicable: load `omh-relational-db` and the schema-migration reference, and order each change as expand → backfill → switch → contract with a rollback point per step before any DDL is applied.
+If scan history, rate-limit counters that must survive restarts, or stored idempotency keys are
+added, this becomes applicable: load `omh-relational-db` and the schema-migration reference, and
+order every change expand → backfill → switch → contract with a named rollback point per step
+before any DDL.
 
 ## consumer_impact_and_sunset/v1
 
@@ -79,46 +160,110 @@ Enumerated sources searched:
 
 | Source | Result |
 | --- | --- |
-| This repository (all tracked files) | `index.html` is the only caller: `GET /api/health` at line 1344, `POST /api/upload-image` at line 1618. It reads `confidence`, `detected_text`, `translated_text`, `preprocessed_image`, and on errors `detail` or `message`. |
-| Generated client packages | none found in the repository |
-| Spec history / commits | three commits; no published spec file (`pom.xml` is empty, no OpenAPI document) |
-| Access logs, user agents, partner registries | not available in this workspace |
+| This repository (all tracked files) | `index.html` is the only caller: `/api/health` at lines 1590 and 2166, `/api/upload-image` at 1875, error text from `payload.detail` at 1887, fields `confidence`, `detected_text`, `translated_text`, `source_language`, `preprocessed_image` at 1905-1906. Token in `localStorage` under `signlens_token`. |
+| Generated client packages | none found |
+| Spec history / commits | no OpenAPI file; `pom.xml` is empty; documented in this repo and `README.md` |
+| Access logs, partner registries, user agents | not available in this workspace |
 
-External consumers: **`consumers_not_enumerable`**. The API is public and CORS is open to every origin, and Docker binds `0.0.0.0`, so callers outside this repository cannot be discovered from code. This is not a claim of zero breakage.
+External consumers: **`consumers_not_enumerable`**. Docker binds `0.0.0.0` and the API is public
+unless the operator sets `ACCESS_TOKEN`, so callers outside this repository cannot be discovered
+from code. That is not a claim of zero breakage.
 
-Per-consumer grading of the proposed changes:
+Per-consumer grading of this revision:
+- `index.html` (in-repo, currently the only one): unaffected. It does not handle 429 or 503
+  specially, but both carry `detail`, which its existing fallback displays, and neither removes a
+  field it reads. The early 413 returns the same envelope shape as the handler 413.
+- External callers (not enumerable): new codes are additive; no existing status or field changed.
+  The one behavioural change is that unknown routes now return the envelope instead of
+  `{"detail":"Not Found"}` — any caller parsing that exact bare body would notice, which is
+  unlikely and is a correctness fix.
 
-- `index.html` (in-repo): changing the success envelope to `data.*` breaks every field read unless legacy top-level fields are kept during the window. Changing error statuses breaks the `payload.detail` fallback unless `detail` is kept.
-- External callers (not enumerable): adding fields is safe; removing top-level fields or changing a status code may break retry and error logic. The open set lengthens the window and requires a public announcement.
-
-Proposed evolution policy (owner decision pending — these dates are a recommendation, not an executed plan):
-
-- Compatibility window: 2026-11-25 → 2027-02-23 (90 days), sized for an open consumer set.
-- Migration path: frontend reads `data.confidence`, `data.detected_text`, `data.translated_text`, `data.preprocessed_image` with a fallback to the legacy top-level fields; errors read `error.code`/`error.message` with a fallback to `detail`.
-- Announcement: a `CHANGELOG.md` entry in this repository plus a response header on both endpoints. A changelog nobody reads is prepared, not delivered.
-- During the window: every response from the legacy shape carries `Sunset` (HTTP-date) and `Deprecation` (structured-field date) headers.
-- Sunset: 2027-02-24, conditional on observed legacy traffic falling to zero or to a known set of consumers that accepted the break. After sunset the legacy shape returns 410 Gone with an error body naming the replacement.
+Evolution policy: not needed for this revision. If a break is ever proposed, use the v2 draft's
+policy as the starting shape — 90-day window, dual-read in the frontend, `Deprecation` and
+`Sunset` headers during the window, 410 after sunset — with dates set at the time.
 
 ## backend_implementation_handoff/v1
 
-Executor: to be selected by the user. Stack: Python 3.11 (Docker), FastAPI 0.111.0, uvicorn 0.29, python-multipart, pytesseract with a Windows-pinned Tesseract binary in `ocr.py`, deep-translator 1.11.4. Datastore: none. No webhooks, queues, or connection pools today.
+Implemented in this revision, not merely proposed:
+- early `Content-Length` 413 in the request middleware (+64 KiB tolerance for multipart overhead),
+- per-IP rate limit (`_take_rate_slot`, 60/min default, `/api/health` exempt, 10k-entry cap),
+- `ocr_slot` semaphore (`OCR_MAX_CONCURRENCY`, 5 s wait → 503 `ocr_busy`),
+- translator pool semaphore released on worker completion, with a 5 s acquire timeout → 504,
+- two bounded HTTP transports for translation sharing one budget, removing the unbounded
+  `deep-translator` call from the request path,
+- `HTTPException` handler bound to Starlette's class so 404/405 return the envelope,
+- 10 new tests (the seven backend cases plus manifest, service worker, and PWA meta tag checks).
 
-Read first: FastAPI's own routing, dependency-injection, and request-validation documentation, then `main.py` as the nearest sibling handler. Do not restate framework docs in the contract.
+Executor: done in this workspace; no further executor required for this change. If work resumes:
+read `main.py` first, then `translator.py` and `ocr.py` as the domain seams. Keep their function
+signatures; the suite's fake translator is the second implementation that earns the interface.
 
-Implementation shape: `main.py::process_image` currently performs validation, orchestration, and error mapping in one handler. Split it so the handler parses and validates input, calls one domain function, and maps the result or typed error onto the envelope. Keep `vision.py`, `ocr.py`, and `translator.py` as the domain seams; a fake translator used by tests is the second implementation that earns that interface.
+Still open, with owners:
+1. Whether to ship with `ACCESS_TOKEN` set (recommended for anything reachable beyond localhost)
+   and where the passcode is stored — the current browser storage is readable by any XSS.
+2. Proxy-level body limit and rate limiting if the app is scaled past one worker, since the
+   in-process counters do not compose.
+3. Whether to trust `X-Forwarded-For` behind a proxy, which changes the rate-limit key.
+4. Whether to delete the untracked scratch file `import base64.py`, which still imports the
+   removed `deep-translator` dependency.
 
-Test plan derived from this contract (when implementation is requested):
+## observed_integration_evidence/v1
 
-- One negative test per `auth_boundary_map/v1` row once the trust model exists — today all three rows are public, so the test asserts the known open behaviour rather than a guard.
-- One negative test per `error_path_table/v1` row using the same Tesseract dependency and a fake translator with the same interface; no database stand-in is needed.
-- Verify the frontend still reads both the legacy and canonical shapes during the compatibility window.
-- Concurrency: two simultaneous uploads to a stateless endpoint must not share mutable module state; no stored idempotency key is required today.
+Observed 2026-12-16 in this workspace (Windows), not claimed as a deployment:
 
-Observed evidence: **not available**. No integration run, migration, load test, or deployment was performed for this contract.
+```
+$ python3 -m compileall -q main.py ocr.py translator.py vision.py tests
+compile OK
 
-## Open decisions (owner's to make)
+$ python3 -m pytest -q
+26 passed, 1 warning in 3.59s
+```
 
-1. Trust model for the API: remain public, or add an auth boundary (and where it is enforced).
-2. Rate, latency, and upload-size targets — needed before any cap, timeout, or cache is chosen.
-3. Whether the 90-day compatibility window and 2027-02-24 sunset date above are acceptable.
-4. Whether `No text detected.` remains a 200 status with a machine-readable flag or becomes a 422.
+Repeated with the same result, so the concurrent OCR test is not flaky.
+
+The suite covers the earlier 16 cases plus: passcode required/wrong/accepted on upload, passcode
+health semantics (200 with flag, 401 wrong token, 200 right token), 404 envelope with
+`X-Request-ID`, early 413 with OCR asserted not to run, 429 with `Retry-After` and health
+exempt, 503 `ocr_busy` from a patched slot, and a real two-request saturation test against the
+semaphore that expects one 200 and one 503. The three PWA tests check the manifest's
+`display`/`start_url`/`scope` and that every icon returns `image/png`, that `/sw.js` is
+`text/javascript` with `Cache-Control: no-cache` and the v3 cache name, and that the HTML
+declares the manifest link, apple-touch-icon, SW target, and `apple-mobile-web-app-capable`.
+The warning is the Starlette `httpx` TestClient deprecation, not an
+application failure. The 404 test caught a real bug: the handler was bound to FastAPI's
+`HTTPException` subclass, so unmatched routes returned Starlette's bare `{"detail":"Not Found"}`.
+It is now bound to Starlette's class and returns the envelope.
+
+Live smoke against a real uvicorn server on 127.0.0.1:8123 (single worker,
+`RATE_LIMIT_PER_MINUTE=3`, `OCR_MAX_CONCURRENCY=2`), with a generated 900x300 PNG containing
+"STOP 42" and a real Tesseract + Google translation call:
+
+```
+live upload 1: 200  detected 'STOP 42'  translated 'STOP 42'  source eng  confidence 96.0
+live upload 2: 200  detected 'STOP 42'  translated 'STOP 42'  source eng  confidence 96.0
+live upload 3: 200  detected 'STOP 42'  translated 'STOP 42'  source eng  confidence 96.0
+live upload 4: 429  rate_limited, retryable true, envelope with request_id
+oversized (11 MiB, octet-stream): 413 payload_too_large, envelope with request_id
+health: 200 (not counted)
+```
+
+Not observed, and not claimed: Docker build/run, multiple workers or replicas, load or soak test,
+real-world sign photographs (the smoke image is synthetic; OCR quality on it is not a quality
+measure), the OCR-busy path under real concurrent load, the translation second-transport fallback
+(not forced), passcode combined with real OCR (tests mock OCR), and any deployment.
+
+Runtime harness: `omh runtime record` was not available, so no harness record is claimed; the
+commands and output above are the raw evidence.
+
+## Decisions taken (owner's earlier options, now resolved)
+
+1. Trust model: public by default with optional shared passcode, unchanged. Recommended for any
+   deployment beyond localhost.
+2. Limits: 60 uploads/min/IP, 10 MiB, 15 s translation, 2 OCR slots, 4 translators. These are
+   starting points, not capacity claims; they need a load test before being called targets.
+3. OCR concurrency: 2, because each auto-detect upload can spawn ~14 Tesseract processes.
+4. `/api/health` keeps 200 + `auth_required` rather than 401, because the frontend's `initAuth`
+   treats a false flag as "no passcode configured" and would clear a valid token. The field's
+   meaning is documented instead.
+5. Response shape stays flat with `detail`, because the frontend depends on both and no versioning
+   payoff justifies the change yet.

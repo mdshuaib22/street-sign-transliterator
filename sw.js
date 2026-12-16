@@ -1,4 +1,4 @@
-const CACHE = "signlens-v2";
+const CACHE = "signlens-v3";
 
 const ASSETS = [
   "/",
